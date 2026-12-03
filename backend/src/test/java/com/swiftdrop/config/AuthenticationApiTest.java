@@ -224,6 +224,25 @@ class AuthenticationApiTest {
     }
 
     @Test
+    void rejectsMalformedLoginEmailWithoutEchoingValues() throws Exception {
+        login("not-an-email", "correct horse")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.invalidFields", contains("email")))
+                .andExpect(content -> assertThat(content.getResponse().getContentAsString())
+                        .doesNotContain("not-an-email", "correct horse"));
+    }
+
+    @Test
+    void loginTrimsSurroundingWhitespaceAroundValidEmail() throws Exception {
+        User alice = withId(user(passwordEncoder.encode("correct horse"), Role.CUSTOMER));
+        when(users.findByEmail("alice@example.com")).thenReturn(Optional.of(alice));
+
+        login(" Alice@Example.COM ", "correct horse")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"));
+    }
+
+    @Test
     void protectedEndpointsRejectMissingMalformedForgedExpiredAndForeignTokens() throws Exception {
         mvc.perform(get("/api/v1/users/me")).andExpect(status().isUnauthorized());
         mvc.perform(get(DISPATCHER_ONLY)).andExpect(status().isUnauthorized());
