@@ -26,6 +26,8 @@ import {
 } from "@/components/auth";
 import { Shield, Truck, Warehouse, Store, User } from "lucide-react";
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 interface PortalConfig {
   badge: string;
   title: string;
@@ -123,6 +125,10 @@ function LoginForm() {
       setErrorMessage("Please enter your email address.");
       return;
     }
+    if (!EMAIL_REGEX.test(trimmedEmail) || trimmedEmail.length > 320) {
+      setErrorMessage("Please enter a valid email address (max 320 characters).");
+      return;
+    }
     if (!password) {
       setErrorMessage("Please enter your password.");
       return;
@@ -214,6 +220,7 @@ function LoginForm() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               disabled={isLoading}
+              maxLength={320}
               required
               className="h-11 text-sm rounded-xl bg-background border-border/80 transition-all duration-200 hover:border-primary/50 focus:border-primary focus:ring-4 focus:ring-primary/15 focus-visible:border-primary focus-visible:ring-4 focus-visible:ring-primary/15"
             />
