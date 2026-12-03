@@ -10,7 +10,8 @@ RUN sed -i 's/\r$//' mvnw && chmod +x mvnw \
 
 COPY src/ src/
 RUN ./mvnw --batch-mode --no-transfer-progress package -DskipTests \
-    && cp target/swiftdrop-backend-*.jar /workspace/app.jar
+    && cp target/swiftdrop-backend-*.jar /workspace/app.jar \
+    && java -Djarmode=tools -jar /workspace/app.jar extract --destination /workspace/extracted
 
 # Build a minimal JRE that includes jdk.random (required by RandomGenerator.getDefault() in
 # WebhookSenderConfiguration; omitted from eclipse-temurin:21-jre-alpine).
@@ -33,7 +34,10 @@ ENV JAVA_HOME=/opt/jre
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 
 COPY --from=builder /opt/jre /opt/jre
-COPY --from=builder --chown=swiftdrop:swiftdrop /workspace/app.jar /app/app.jar
+# Copy dependencies separately from the thin app JAR so Docker caches the larger lib/ layer
+# across deploys and the JVM loads uncompressed classes without nested-JAR overhead.
+COPY --from=builder --chown=swiftdrop:swiftdrop /workspace/extracted/lib/ /app/lib/
+COPY --from=builder --chown=swiftdrop:swiftdrop /workspace/extracted/app.jar /app/app.jar
 
 USER swiftdrop
 
