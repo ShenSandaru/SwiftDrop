@@ -89,9 +89,10 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: prod
       # Conservative JVM defaults for e2-micro (1 GB RAM + 2 GB swap).
+      # TieredStopAtLevel=1 avoids heavy C2 JIT compilation on 0.25 vCPU burstable cores, cutting startup time and native RAM.
       # For 4 GB VM: -Xms256m -Xmx512m -XX:+ExitOnOutOfMemoryError
       # For 8 GB VM: -Xms512m -Xmx1024m -XX:+ExitOnOutOfMemoryError
-      JAVA_TOOL_OPTIONS: ${SWIFTDROP_JAVA_TOOL_OPTIONS:--Xms128m -Xmx288m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError}
+      JAVA_TOOL_OPTIONS: ${SWIFTDROP_JAVA_TOOL_OPTIONS:--Xms128m -Xmx288m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError}
       # Internal Docker service hostnames
       SWIFTDROP_POSTGRES_HOST: postgres
       SWIFTDROP_POSTGRES_PORT: 5432
@@ -141,8 +142,8 @@ services:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health >/dev/null || exit 1"]
       interval: 20s
       timeout: 5s
-      retries: 10
-      start_period: 90s
+      retries: 25
+      start_period: 240s
 
   frontend:
     image: ${SWIFTDROP_FRONTEND_IMAGE:-ghcr.io/shensandaru/swiftdrop-frontend}:${SWIFTDROP_IMAGE_TAG:-latest}
