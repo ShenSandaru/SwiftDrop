@@ -10,7 +10,7 @@
 #   PREVIOUS_COMMIT         40-char Git SHA deployed before checkout (for full config rollback)
 #   GHCR_USERNAME           GitHub username for private GHCR packages (optional)
 #   GHCR_TOKEN_ON_STDIN     Set to "1" when piping GHCR_TOKEN via stdin (never passed as CLI arg)
-#   HEALTH_TIMEOUT_SECONDS  Max seconds to wait for all 5 containers to become healthy (default: 180)
+#   HEALTH_TIMEOUT_SECONDS  Max seconds to wait for all 5 containers to become healthy (default: 300)
 #
 # Safety guarantees:
 # - Never runs `docker compose down -v` or deletes persistent volumes.
@@ -27,7 +27,7 @@ DEPLOY_DIR="${SWIFTDROP_DEPLOY_DIR:-/opt/swiftdrop}"
 PREVIOUS_COMMIT="${PREVIOUS_COMMIT:-}"
 COMPOSE_FILE="compose.prod.yaml"
 ENV_FILE=".env.prod"
-HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-180}"
+HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-300}"
 
 if [[ -z "${IMAGE_TAG}" ]]; then
   echo "ERROR: Missing required argument <image-tag> (e.g. sha-083515f)." >&2
@@ -169,11 +169,21 @@ reload_nginx() {
 
 print_diagnostics() {
   echo "=== Container Status ===" >&2
-  compose ps >&2 || true
+  compose ps -a >&2 || true
+  echo "=== Container Health & OOM State ===" >&2
+  for svc in postgres rabbitmq backend frontend nginx; do
+    local cid
+    cid="$(compose ps -a -q "${svc}" 2>/dev/null || true)"
+    if [[ -n "${cid}" ]]; then
+      docker inspect --format "${svc}: Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Health={{if .State.Health}}{{.State.Health.Status}} (streak={{.State.Health.FailingStreak}}){{else}}none{{end}}" "${cid}" >&2 || true
+    fi
+  done
   echo "=== Memory & Swap ===" >&2
   free -h >&2 || true
   echo "=== Recent Backend Logs ===" >&2
   compose logs --tail=80 backend >&2 || true
+  echo "=== Recent RabbitMQ Logs ===" >&2
+  compose logs --tail=30 rabbitmq >&2 || true
   echo "=== Recent Frontend Logs ===" >&2
   compose logs --tail=40 frontend >&2 || true
   echo "=== Recent Nginx Logs ===" >&2
