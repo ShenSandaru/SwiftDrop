@@ -1,13 +1,17 @@
 package com.swiftdrop.assistant.application;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -18,34 +22,67 @@ import org.springframework.stereotype.Service;
 public class AssistantService {
 
     private static final Logger log = LoggerFactory.getLogger(AssistantService.class);
+    static final int DEFAULT_MAX_CONCURRENT_REQUESTS = 4;
+    static final Duration DEFAULT_CONCURRENCY_WAIT = Duration.ofSeconds(2);
+    static final Duration DEFAULT_REQUEST_BUDGET = Duration.ofSeconds(45);
 
     private final LlmClient llm;
     private final Map<String, AssistantTool> tools;
     private final int maxToolCalls;
+    private final Semaphore concurrencySlots;
+    private final Duration concurrencyWait;
+    private final Duration requestBudget;
 
+    @Autowired
     AssistantService(LlmClient llm, List<AssistantTool> tools, AssistantProperties properties) {
+        this(llm, tools, properties, DEFAULT_MAX_CONCURRENT_REQUESTS, DEFAULT_CONCURRENCY_WAIT, DEFAULT_REQUEST_BUDGET);
+    }
+
+    AssistantService(LlmClient llm, List<AssistantTool> tools, AssistantProperties properties,
+            int maxConcurrentRequests, Duration concurrencyWait, Duration requestBudget) {
         this.llm = llm;
         this.tools = tools.stream().collect(Collectors.toMap(tool -> tool.spec().name(), Function.identity()));
         this.maxToolCalls = properties.maxToolCalls();
+        this.concurrencySlots = new Semaphore(Math.max(1, maxConcurrentRequests), true);
+        this.concurrencyWait = concurrencyWait;
+        this.requestBudget = requestBudget;
     }
 
     public AssistantAnswer reply(String message, List<ChatTurn> history) {
-        List<LlmMessage> conversation = new ArrayList<>();
-        history.forEach(turn -> conversation.add(new LlmMessage.Text(turn.role(), turn.text())));
-        conversation.add(new LlmMessage.Text(ChatRole.USER, message));
-        List<AssistantCard> cards = new ArrayList<>();
+        boolean acquired;
         try {
-            return new AssistantAnswer(answer(conversation, cards), false, cards);
+            acquired = concurrencySlots.tryAcquire(concurrencyWait.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new AssistantAnswer(AssistantPrompt.UNAVAILABLE, true);
+        }
+        if (!acquired) {
+            log.warn("Assistant busy: all concurrent request slots are in use");
+            return new AssistantAnswer(AssistantPrompt.UNAVAILABLE, true);
+        }
+        try {
+            List<LlmMessage> conversation = new ArrayList<>();
+            history.forEach(turn -> conversation.add(new LlmMessage.Text(turn.role(), turn.text())));
+            conversation.add(new LlmMessage.Text(ChatRole.USER, message));
+            List<AssistantCard> cards = new ArrayList<>();
+            long deadlineNanos = System.nanoTime() + requestBudget.toNanos();
+            return new AssistantAnswer(answer(conversation, cards, deadlineNanos), false, cards);
         } catch (LlmUnavailableException e) {
             log.warn("Assistant model unavailable: {}", e.getMessage());
             return new AssistantAnswer(AssistantPrompt.UNAVAILABLE, true);
+        } catch (RuntimeException e) {
+            log.warn("Assistant request failed unexpectedly: {}", e.getClass().getSimpleName());
+            return new AssistantAnswer(AssistantPrompt.UNAVAILABLE, true);
+        } finally {
+            concurrencySlots.release();
         }
     }
 
-    private String answer(List<LlmMessage> conversation, List<AssistantCard> cards) {
+    private String answer(List<LlmMessage> conversation, List<AssistantCard> cards, long deadlineNanos) {
         List<ToolSpec> specs = tools.values().stream().map(AssistantTool::spec).toList();
         int toolCalls = 0;
         while (true) {
+            checkBudget(deadlineNanos);
             LlmReply reply = llm.generate(AssistantPrompt.SYSTEM, conversation, specs);
             if (reply.toolCalls().isEmpty()) {
                 return nonBlank(reply.text());
@@ -53,6 +90,7 @@ public class AssistantService {
             if (toolCalls + reply.toolCalls().size() > maxToolCalls) {
                 // Too many tool calls for one message: ask once more, without tools, for a plain answer
                 log.warn("Assistant stopped after {} tool calls", toolCalls);
+                checkBudget(deadlineNanos);
                 LlmReply last = llm.generate(AssistantPrompt.SYSTEM, conversation, List.of());
                 return nonBlank(last.toolCalls().isEmpty() ? last.text() : "");
             }
@@ -65,6 +103,12 @@ public class AssistantService {
                 }
                 toolCalls++;
             }
+        }
+    }
+
+    private static void checkBudget(long deadlineNanos) {
+        if (System.nanoTime() >= deadlineNanos) {
+            throw new LlmUnavailableException("Assistant request time budget exceeded");
         }
     }
 

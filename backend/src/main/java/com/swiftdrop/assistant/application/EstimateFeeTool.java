@@ -22,6 +22,7 @@ class EstimateFeeTool implements AssistantTool {
 
     static final String NAME = "estimate_fee";
     private static final BigDecimal GRAMS_PER_KG = BigDecimal.valueOf(1000);
+    private static final double MAX_WEIGHT_KG = 30.0;
     private static final int MAX_WEIGHT_GRAMS = 30_000;
 
     private final ZoneDirectory zones;
@@ -98,7 +99,13 @@ class EstimateFeeTool implements AssistantTool {
         if (!(weightKg instanceof Number number)) {
             return Optional.empty();
         }
-        BigDecimal grams = new BigDecimal(number.toString()).multiply(GRAMS_PER_KG)
+        // Check bounds as a finite double before BigDecimal scaling so huge exponents (e.g. 1e9999999)
+        // cannot allocate a giant BigInteger and trigger OutOfMemoryError.
+        double raw = number.doubleValue();
+        if (!Double.isFinite(raw) || raw <= 0.0 || raw > MAX_WEIGHT_KG) {
+            return Optional.empty();
+        }
+        BigDecimal grams = BigDecimal.valueOf(raw).multiply(GRAMS_PER_KG)
                 .setScale(0, RoundingMode.CEILING);
         if (grams.signum() <= 0 || grams.compareTo(BigDecimal.valueOf(MAX_WEIGHT_GRAMS)) > 0) {
             return Optional.empty();
