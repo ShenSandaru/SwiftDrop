@@ -2,9 +2,12 @@ package com.swiftdrop.assistant.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -195,5 +198,60 @@ class AssistantServiceTest {
         ScriptedLlm llm = new ScriptedLlm(() -> LlmReply.answer("  "));
 
         assertThat(service(llm).reply("x", List.of()).unavailable()).isTrue();
+    }
+
+    @Test
+    void usesTheFallbackOnUnexpectedRuntimeFailureFromModel() {
+        ScriptedLlm llm = new ScriptedLlm(() -> {
+            throw new IllegalStateException("unexpected parse error");
+        });
+
+        AssistantAnswer answer = service(llm).reply("x", List.of());
+
+        assertThat(answer.unavailable()).isTrue();
+        assertThat(answer.reply()).isEqualTo(AssistantPrompt.UNAVAILABLE);
+    }
+
+    @Test
+    void returnsFallbackWhenRequestTimeBudgetIsExceeded() {
+        ScriptedLlm llm = new ScriptedLlm(() -> LlmReply.answer("too late"));
+        AssistantService tightBudget = new AssistantService(llm, List.of(),
+                new AssistantProperties("k", null, null, 3, 10, null),
+                2, Duration.ofMillis(50), Duration.ZERO);
+
+        AssistantAnswer answer = tightBudget.reply("x", List.of());
+
+        assertThat(answer.unavailable()).isTrue();
+        assertThat(llm.conversations).isEmpty();
+    }
+
+    @Test
+    void returnsFallbackWhenAllConcurrencySlotsAreBusy() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        LlmClient blockingLlm = (prompt, conversation, tools) -> {
+            entered.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return LlmReply.answer("done");
+        };
+        AssistantService singleSlot = new AssistantService(blockingLlm, List.of(),
+                new AssistantProperties("k", null, null, 3, 10, null),
+                1, Duration.ofMillis(50), Duration.ofSeconds(5));
+
+        Thread first = new Thread(() -> singleSlot.reply("first", List.of()));
+        first.start();
+        try {
+            assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
+            AssistantAnswer second = singleSlot.reply("second", List.of());
+            assertThat(second.unavailable()).isTrue();
+            assertThat(second.reply()).isEqualTo(AssistantPrompt.UNAVAILABLE);
+        } finally {
+            release.countDown();
+            first.join(2_000);
+        }
     }
 }

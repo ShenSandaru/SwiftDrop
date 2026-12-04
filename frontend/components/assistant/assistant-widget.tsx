@@ -64,7 +64,11 @@ export function AssistantWidget() {
   const panelId = useId();
 
   useEffect(() => {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)));
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)));
+    } catch {
+      // Ignore storage quota or private-browsing errors so the chat widget stays usable.
+    }
   }, [messages]);
 
   useEffect(() => {
@@ -94,7 +98,7 @@ export function AssistantWidget() {
     const history = messages
       .filter((message) => !message.failed)
       .slice(-MAX_HISTORY_TURNS)
-      .map(({ role, text: turn }) => ({ role, text: turn }));
+      .map(({ role, text: turn }) => ({ role, text: turn.slice(0, MAX_MESSAGE_LENGTH) }));
     setDraft("");
     add({ role: "USER", text });
     setBusy(true);

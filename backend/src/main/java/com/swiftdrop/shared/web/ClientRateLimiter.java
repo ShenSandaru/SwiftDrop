@@ -17,28 +17,42 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ClientRateLimiter {
 
     private static final Duration WINDOW = Duration.ofMinutes(1);
-    private static final int CLEANUP_THRESHOLD = 10_000;
+    private static final int DEFAULT_MAX_CLIENTS = 10_000;
 
     private final Map<String, Deque<Instant>> sent = new ConcurrentHashMap<>();
     private final int limit;
+    private final int maxClients;
     private final Clock clock;
 
     public ClientRateLimiter(int limitPerMinute) {
-        this(limitPerMinute, Clock.systemUTC());
+        this(limitPerMinute, Clock.systemUTC(), DEFAULT_MAX_CLIENTS);
     }
 
     ClientRateLimiter(int limit, Clock clock) {
+        this(limit, clock, DEFAULT_MAX_CLIENTS);
+    }
+
+    ClientRateLimiter(int limit, Clock clock, int maxClients) {
         this.limit = limit;
         this.clock = clock;
+        this.maxClients = Math.max(1, maxClients);
     }
 
     /** Records a request from the client and returns whether it is within the limit. */
     public boolean tryAcquire(String client) {
+        String key = client != null && !client.isBlank() ? client : "unknown";
         Instant now = clock.instant();
-        if (sent.size() > CLEANUP_THRESHOLD) {
-            sent.values().removeIf(times -> isIdle(times, now));
+        Deque<Instant> times = sent.get(key);
+        if (times == null) {
+            if (sent.size() >= maxClients) {
+                sent.values().removeIf(existing -> isIdle(existing, now));
+                // Hard upper bound so a flood of distinct IPs within one minute cannot cause OOM.
+                if (sent.size() >= maxClients) {
+                    return false;
+                }
+            }
+            times = sent.computeIfAbsent(key, ignored -> new ArrayDeque<>());
         }
-        Deque<Instant> times = sent.computeIfAbsent(client, key -> new ArrayDeque<>());
         synchronized (times) {
             while (!times.isEmpty() && !times.peekFirst().isAfter(now.minus(WINDOW))) {
                 times.removeFirst();

@@ -1,5 +1,6 @@
 package com.swiftdrop.assistant.web;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -24,6 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 import com.swiftdrop.assistant.application.McpHeaders;
 import com.swiftdrop.assistant.application.McpResponse;
 import com.swiftdrop.assistant.application.McpServer;
+import com.swiftdrop.shared.web.ClientRateLimiter;
 
 /**
  * The MCP endpoint (ADR 0010 §5): one JSON-RPC message per POST, answered with plain JSON. The
@@ -34,10 +36,14 @@ import com.swiftdrop.assistant.application.McpServer;
 class McpController {
 
     static final String PATH = "/mcp";
+    static final int MAX_BODY_BYTES = 64 * 1024;
+    private static final int MAX_HTTP_REQUESTS_PER_MINUTE = 60;
+    private static final String RETRY_AFTER_SECONDS = "60";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final McpServer server;
     private final List<String> allowedOrigins;
+    private final ClientRateLimiter requestLimiter = new ClientRateLimiter(MAX_HTTP_REQUESTS_PER_MINUTE);
 
     McpController(McpServer server, @Value("${swiftdrop.cors.allowed-origins}") List<String> allowedOrigins) {
         this.server = server;
@@ -54,6 +60,18 @@ class McpController {
         if (origin != null && !allowedOrigins.contains(origin)) {
             return reply(new McpResponse(HttpStatus.FORBIDDEN.value(), Map.of("jsonrpc", "2.0",
                     "error", Map.of("code", -32600, "message", "Origin not allowed"))));
+        }
+        if (request.getContentLengthLong() > MAX_BODY_BYTES
+                || (body != null && body.getBytes(StandardCharsets.UTF_8).length > MAX_BODY_BYTES)) {
+            return reply(new McpResponse(HttpStatus.CONTENT_TOO_LARGE.value(), Map.of("jsonrpc", "2.0",
+                    "error", Map.of("code", -32600, "message", "Request body too large"))));
+        }
+        if (!requestLimiter.tryAcquire(request.getRemoteAddr())) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("jsonrpc", "2.0",
+                            "error", Map.of("code", -32000, "message", "Too many requests. Please wait a minute.")));
         }
         Object message;
         try {

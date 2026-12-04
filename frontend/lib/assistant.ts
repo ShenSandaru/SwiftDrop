@@ -50,21 +50,34 @@ export interface AssistantAnswer {
 /** An error whose message is safe to show to the visitor. */
 export class AssistantError extends Error {}
 
+const REQUEST_TIMEOUT_MS = 45_000;
+
 /**
  * Sends one message with the conversation so far. The endpoint is public, so this never sends the
  * login token: an expired token would be rejected (401) and sign the visitor out.
  */
 export async function sendAssistantMessage(message: string, history: AssistantTurn[]): Promise<AssistantAnswer> {
   const base = getApiBaseUrl().replace(/\/+$/, "");
+  const trimmedHistory = history
+    .slice(-MAX_HISTORY_TURNS)
+    .map((turn) => ({ role: turn.role, text: turn.text.slice(0, MAX_MESSAGE_LENGTH) }));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(`${base}/api/v1/assistant/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, history: history.slice(-MAX_HISTORY_TURNS) }),
+      body: JSON.stringify({ message, history: trimmedHistory }),
+      signal: controller.signal,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new AssistantError("The assistant took too long to respond. Please try again.");
+    }
     throw new AssistantError("I can't reach SwiftDrop right now. Check your connection and try again.");
+  } finally {
+    clearTimeout(timer);
   }
   if (response.status === 429) {
     throw new AssistantError("You're sending messages too fast. Please wait a minute and try again.");
@@ -75,5 +88,9 @@ export async function sendAssistantMessage(message: string, history: AssistantTu
   if (!response.ok) {
     throw new AssistantError("The assistant is unavailable right now. Please try again in a moment.");
   }
-  return (await response.json()) as AssistantAnswer;
+  try {
+    return (await response.json()) as AssistantAnswer;
+  } catch {
+    throw new AssistantError("The assistant is unavailable right now. Please try again in a moment.");
+  }
 }
