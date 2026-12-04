@@ -86,6 +86,16 @@ class EstimateFeeToolTest {
     }
 
     @Test
+    void rejectsNonFiniteAndHugeExponentWeightsWithoutOverflow() {
+        for (Object weight : List.of(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
+                new BigDecimal("1e9999999"), new BigDecimal("1e-9999999"))) {
+            assertThat(tool.execute(Map.of("fromCity", "Colombo", "toCity", "Kandy", "weightKg", weight)))
+                    .as("weight %s", weight).containsKey("error");
+        }
+        verifyNoInteractions(calculator);
+    }
+
+    @Test
     void rejectsAnUnknownSize() {
         assertThat(tool.execute(Map.of("fromCity", "Colombo", "toCity", "Kandy", "weightKg", 1, "size", "HUGE")))
                 .containsKey("error");

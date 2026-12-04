@@ -79,4 +79,29 @@ class ClientRateLimiterTest {
         clock.advance(Duration.ofSeconds(30));
         assertThat(limiter.tryAcquire("a")).isTrue();
     }
+
+    @Test
+    void capsTrackedClientsAndEvictsIdleEntriesUnderFlood() {
+        TestClock clock = new TestClock();
+        ClientRateLimiter limiter = new ClientRateLimiter(2, clock, 2);
+
+        assertThat(limiter.tryAcquire("a")).isTrue();
+        assertThat(limiter.tryAcquire("b")).isTrue();
+        // Map is at capacity with active clients: a brand-new client is refused rather than growing memory
+        assertThat(limiter.tryAcquire("c")).isFalse();
+        // Existing tracked clients still work within their own per-minute quota
+        assertThat(limiter.tryAcquire("a")).isTrue();
+
+        // Once the window expires, idle entries are evicted and new clients are accepted again
+        clock.advance(Duration.ofMinutes(1));
+        assertThat(limiter.tryAcquire("c")).isTrue();
+    }
+
+    @Test
+    void handlesNullOrBlankClientKeysWithoutThrowing() {
+        ClientRateLimiter limiter = new ClientRateLimiter(1, new TestClock());
+
+        assertThat(limiter.tryAcquire(null)).isTrue();
+        assertThat(limiter.tryAcquire("  ")).isFalse();
+    }
 }

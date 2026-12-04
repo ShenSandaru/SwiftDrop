@@ -156,6 +156,15 @@ class McpApiTest {
     }
 
     @Test
+    void oversizedBodiesAreRejectedBeforeParsing() throws Exception {
+        String oversized = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"pad\":\""
+                + "a".repeat(McpController.MAX_BODY_BYTES + 1) + "\"}";
+        mvc.perform(mcp(oversized))
+                .andExpect(status().is(413))
+                .andExpect(jsonPath("$.error.code").value(-32600));
+    }
+
+    @Test
     void foreignBrowserOriginsAreRefused() throws Exception {
         mvc.perform(mcp("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}").header("Origin", "https://evil.example"))
                 .andExpect(status().isForbidden());
