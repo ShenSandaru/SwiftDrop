@@ -164,6 +164,31 @@ class ParcelHubFlowTest {
     }
 
     @Test
+    void markingFailedAtAHubClearsTheHubPosition() {
+        parcel.pickUp(pickupCourier, ROUTE, NOW);
+        parcel.scanAtHub(KANDY, NOW);
+
+        parcel.markFailed(FailureReason.DAMAGED, NOW);
+
+        assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.FAILED);
+        assertThat(parcel.getCurrentHubId()).isNull();
+        assertThat(parcel.getNextHubId()).isNull();
+    }
+
+    @Test
+    void markingFailedInTransitClearsTheNextHub() {
+        parcel.pickUp(pickupCourier, ROUTE, NOW);
+        parcel.scanAtHub(KANDY, NOW);
+        parcel.sendToNextHub(NOW);
+
+        parcel.markFailed(FailureReason.OTHER, NOW);
+
+        assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.FAILED);
+        assertThat(parcel.getCurrentHubId()).isNull();
+        assertThat(parcel.getNextHubId()).isNull();
+    }
+
+    @Test
     void onlyTheAssignedCourierActsAndOnlyWithProof() {
         toDestinationHub();
         parcel.assignDeliveryCourier(deliveryCourier, MAX_ATTEMPTS, NOW);

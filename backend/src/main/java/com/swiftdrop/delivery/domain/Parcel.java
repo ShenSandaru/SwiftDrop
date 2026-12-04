@@ -474,6 +474,9 @@ public class Parcel {
         }
         move(ParcelStatus.FAILED, now);
         this.lastFailureReason = reason;
+        // ck_parcels_current_hub / ck_parcels_next_hub: a final parcel is neither at a hub nor in transit
+        this.currentHubId = null;
+        this.nextHubId = null;
         clearCurrentCourier();
     }
 
